@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { leadSchema } from "@/schemas/leads";
@@ -6,6 +6,7 @@ import {
   allocateLead,
   type LeadAllocationResult,
 } from "@/services/lead-allocation";
+import { dispatchAssignmentNotifications } from "@/services/notifications";
 
 export async function POST(request: NextRequest) {
   try {
@@ -105,6 +106,18 @@ export async function POST(request: NextRequest) {
           pendingReason,
         };
       }
+    }
+
+    if (allocation.status === "ALLOCATED") {
+      const assignmentIds = allocation.assignments.map(({ id }) => id);
+      after(async () => {
+        try {
+          await dispatchAssignmentNotifications(assignmentIds);
+        } catch {
+          // Outbox records remain available to the protected recovery API.
+          console.error("Notification dispatch did not complete; retry is available");
+        }
+      });
     }
 
     return NextResponse.json(

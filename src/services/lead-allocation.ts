@@ -1,5 +1,6 @@
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import { queueAssignmentNotifications } from "@/services/notifications";
 
 const REQUIRED_PROVIDER_COUNT = 3;
 const MAX_TRANSACTION_ATTEMPTS = 3;
@@ -62,12 +63,17 @@ function isRetryableConflict(error: unknown) {
   );
 }
 
+function allocationTransaction(operation: (tx: Prisma.TransactionClient) => Promise<LeadAllocationResult>) {
+  return prisma.$transaction(operation, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+}
+
 export async function allocateLead(
-  leadId: string
+  leadId: string,
+  runTransaction = allocationTransaction,
 ): Promise<LeadAllocationResult> {
   for (let attempt = 1; attempt <= MAX_TRANSACTION_ATTEMPTS; attempt += 1) {
     try {
-      return await prisma.$transaction(
+      return await runTransaction(
         async (tx) => {
           const lead = await tx.lead.findUnique({
             where: { id: leadId },
@@ -83,6 +89,8 @@ export async function allocateLead(
           }
 
           if (lead.status === "ALLOCATED") {
+            // Backfill missing outbox records when an older allocation is explicitly retried.
+            await queueAssignmentNotifications(tx, lead.assignments);
             return {
               status: "ALLOCATED",
               assignments: lead.assignments,
@@ -320,14 +328,14 @@ export async function allocateLead(
             select: assignmentSelect,
           });
 
+          // Outbox rows commit atomically with the assignments and quota updates.
+          await queueAssignmentNotifications(tx, assignments);
+
           return {
             status: "ALLOCATED",
             assignments,
             pendingReason: null,
           };
-        },
-        {
-          isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
         }
       );
     } catch (error) {

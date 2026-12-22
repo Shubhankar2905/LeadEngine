@@ -1,7 +1,9 @@
-import { NextResponse } from "next/server";
+import { connection, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 
 export async function GET() {
+  // This query must run for an incoming request rather than during prerendering.
+  await connection();
   try {
     const services = await prisma.service.findMany({
       select: {
@@ -13,7 +15,7 @@ export async function GET() {
       },
     });
 
-    return NextResponse.json(services);
+    return NextResponse.json(services, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error(error);
 
