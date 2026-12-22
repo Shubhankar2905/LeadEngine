@@ -1,0 +1,216 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ==================== ENUMS ====================
+
+enum LeadStatus {
+  PENDING_ALLOCATION
+  ALLOCATED
+}
+
+enum SubscriptionStatus {
+  INACTIVE
+  ACTIVE
+  EXPIRED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+// ==================== SERVICE ====================
+
+model Service {
+  id          String  @id @default(cuid())
+  name        String  @unique
+  description String?
+
+  providers ProviderService[]
+  leads     Lead[]
+  rotation  AllocationRotation?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ==================== PROVIDER ====================
+
+model Provider {
+  id             String  @id @default(cuid())
+  name           String
+  providerNumber Int     @unique
+  email          String  @unique
+  isActive       Boolean @default(true)
+
+  monthlyQuota     Int      @default(10)
+  usedQuota        Int      @default(0)
+  quotaPeriodStart DateTime @default(now())
+  quotaPeriodEnd   DateTime
+
+  services     ProviderService[]
+  assignments  LeadAssignment[]
+  subscription Subscription?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ==================== PROVIDER SERVICE ====================
+
+model ProviderService {
+  providerId  String
+  serviceId   String
+  isMandatory Boolean @default(false)
+
+  provider Provider @relation(fields: [providerId], references: [id])
+  service  Service  @relation(fields: [serviceId], references: [id])
+
+  @@id([providerId, serviceId])
+  @@index([serviceId])
+}
+
+// ==================== LEAD ====================
+
+model Lead {
+  id           String @id @default(cuid())
+  customerName String
+  mobileNumber String
+  city         String
+  description  String
+  serviceId    String
+
+  status        LeadStatus @default(PENDING_ALLOCATION)
+  pendingReason String?
+
+  service     Service          @relation(fields: [serviceId], references: [id])
+  assignments LeadAssignment[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([mobileNumber, serviceId])
+  @@index([status])
+  @@index([serviceId])
+}
+
+// ==================== LEAD ASSIGNMENT ====================
+
+model LeadAssignment {
+  id         String @id @default(cuid())
+  leadId     String
+  providerId String
+
+  lead         Lead          @relation(fields: [leadId], references: [id])
+  provider     Provider      @relation(fields: [providerId], references: [id])
+  notification Notification?
+
+  assignedAt DateTime @default(now())
+
+  @@unique([leadId, providerId])
+  @@index([providerId, assignedAt])
+}
+
+// ==================== ALLOCATION ROTATION ====================
+
+model AllocationRotation {
+  id        String @id @default(cuid())
+  serviceId String @unique
+  cursor    Int    @default(0)
+
+  service Service @relation(fields: [serviceId], references: [id])
+
+  updatedAt DateTime @updatedAt
+}
+
+// ==================== SUBSCRIPTION ====================
+
+model Subscription {
+  id         String             @id @default(cuid())
+  providerId String             @unique
+  status     SubscriptionStatus @default(INACTIVE)
+
+  startsAt  DateTime?
+  expiresAt DateTime?
+
+  provider Provider  @relation(fields: [providerId], references: [id])
+  payments Payment[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ==================== PAYMENT ====================
+
+model Payment {
+  id             String        @id @default(cuid())
+  subscriptionId String
+  status         PaymentStatus @default(PENDING)
+
+  amount   Int
+  currency String @default("INR")
+
+  subscription  Subscription   @relation(fields: [subscriptionId], references: [id])
+  webhookEvents WebhookEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([subscriptionId])
+}
+
+// ==================== WEBHOOK EVENT ====================
+
+model WebhookEvent {
+  id        String @id @default(cuid())
+  eventId   String @unique
+  paymentId String
+  eventType String
+  payload   Json
+
+  processedAt DateTime?
+
+  payment Payment @relation(fields: [paymentId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@index([paymentId])
+}
+
+// ==================== NOTIFICATION ====================
+
+model Notification {
+  id           String             @id @default(cuid())
+  assignmentId String             @unique
+  status       NotificationStatus @default(PENDING)
+
+  retryCount    Int       @default(0)
+  failureReason String?
+  sentAt        DateTime?
+  lastAttemptAt DateTime?
+
+  assignment LeadAssignment @relation(fields: [assignmentId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status])
+}
